@@ -13,12 +13,19 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   ],
   allowedAttributes: {
     a: ['href', 'name', 'target', 'rel'],
-    img: ['src', 'alt', 'title', 'width', 'height'],
+    img: ['src', 'srcset', 'sizes', 'alt', 'title', 'width', 'height', 'loading', 'decoding'],
   },
   // Convertir <div> a <p> para normalizar artículos migrados de WordPress
   transformTags: {
     div: 'p',
+    // Carga diferida de imágenes por defecto, para no frenar la carga inicial del artículo
+    img: (tagName, attribs) => ({
+      tagName,
+      attribs: { ...attribs, loading: attribs.loading || 'lazy', decoding: attribs.decoding || 'async' },
+    }),
   },
+  // Descartar imágenes cuyo src fue eliminado por no ser seguro
+  exclusiveFilter: (frame) => frame.tag === 'img' && !frame.attribs.src,
   disallowedTagsMode: 'discard',
   parseStyleAttributes: false,
 };

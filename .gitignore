@@ -76,3 +76,6 @@ supabase/.branches
 supabase/.temp
 .aider*
 migration-data/
+
+# Imágenes subidas en desarrollo local
+/.uploads/

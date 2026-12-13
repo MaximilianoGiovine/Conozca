@@ -166,6 +166,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ locale
                         '[&_h3]:text-left [&_h3]:font-bold [&_h3]:italic [&_h3]:text-base',
                         '[&_blockquote]:pl-12 [&_blockquote]:pr-12 [&_blockquote]:not-italic [&_blockquote]:border-none [&_blockquote]:leading-[2]',
                         '[&_li]:leading-[2]',
+                        '[&_img]:block [&_img]:mx-auto [&_img]:my-8 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-md',
                         'text-gray-800',
                     ].join(' ')}
                     style={{ fontFamily: 'Georgia, "Times New Roman", Times, serif', fontSize: '12pt' }}

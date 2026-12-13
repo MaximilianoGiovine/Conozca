@@ -1,5 +1,6 @@
 'use client'
-import { useEditor, EditorContent } from '@tiptap/react'
+import { useEffect, useRef, useState } from 'react'
+import { useEditor, EditorContent, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import TextAlign from '@tiptap/extension-text-align'
 import Typography from '@tiptap/extension-typography'
@@ -8,8 +9,53 @@ import Image from '@tiptap/extension-image'
 import {
     Bold, Italic, AlignLeft, AlignCenter, AlignRight, AlignJustify,
     Heading1, Heading2, Heading3, List, ListOrdered, Quote, Link as LinkIcon,
-    Undo, Redo
+    Undo, Redo, ImagePlus, Loader2
 } from 'lucide-react'
+import { compressImage } from '../../lib/compressImage'
+
+/** Imagen con srcset/sizes y carga diferida, para que el artículo público cargue rápido. */
+const ArticleImage = Image.extend({
+    addAttributes() {
+        return {
+            ...this.parent?.(),
+            srcset: { default: null },
+            sizes: { default: null },
+            width: { default: null },
+            height: { default: null },
+            loading: { default: 'lazy' },
+            decoding: { default: 'async' },
+        }
+    },
+})
+
+// El artículo se muestra con un ancho máximo de 896px (max-w-4xl)
+const IMAGE_SIZES = '(max-width: 896px) 100vw, 896px'
+
+async function uploadImage(file: File) {
+    const { large, small, mime } = await compressImage(file)
+    const ext = mime === 'image/webp' ? 'webp' : 'jpg'
+    const form = new FormData()
+    form.append('large', large.blob, `large.${ext}`)
+    form.append('large_width', String(large.width))
+    form.append('large_height', String(large.height))
+    if (small) {
+        form.append('small', small.blob, `small.${ext}`)
+        form.append('small_width', String(small.width))
+        form.append('small_height', String(small.height))
+    }
+    const res = await fetch('/api/cms/images', { method: 'POST', body: form })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error ?? 'Error al subir la imagen')
+    return {
+        data: data as { src: string; srcset: string | null; width: number; height: number },
+        originalBytes: file.size,
+        finalBytes: large.blob.size + (small?.blob.size ?? 0),
+    }
+}
+
+function altFromFilename(name: string) {
+    return name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim()
+}
 
 interface Props {
     content: string
@@ -38,24 +84,85 @@ function ToolbarBtn({ onClick, active, children, title }: ToolbarBtnProps) {
 }
 
 export function AcademicEditor({ content, onChange, placeholder }: Props) {
+    const fileInputRef = useRef<HTMLInputElement>(null)
+    const editorRef = useRef<Editor | null>(null)
+    const [uploading, setUploading] = useState(0)
+    const [uploadMsg, setUploadMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
+
+    async function insertImages(files: File[], pos?: number) {
+        const images = files.filter(f => f.type.startsWith('image/'))
+        if (!images.length) return
+        setUploadMsg(null)
+        for (const file of images) {
+            setUploading(n => n + 1)
+            try {
+                const { data, originalBytes, finalBytes } = await uploadImage(file)
+                const ed = editorRef.current
+                if (!ed) return
+                const alt = window.prompt('Texto alternativo de la imagen (describe su contenido):', altFromFilename(file.name)) ?? ''
+                const node = {
+                    type: 'image',
+                    attrs: {
+                        src: data.src,
+                        srcset: data.srcset,
+                        sizes: data.srcset ? IMAGE_SIZES : null,
+                        width: data.width,
+                        height: data.height,
+                        alt,
+                    },
+                }
+                const chain = ed.chain().focus()
+                if (pos !== undefined && pos <= ed.state.doc.content.size) chain.insertContentAt(pos, node)
+                else chain.insertContent(node)
+                chain.run()
+                const kb = (n: number) => `${Math.round(n / 1024)} KB`
+                setUploadMsg({ type: 'ok', text: `Imagen optimizada: ${kb(originalBytes)} → ${kb(finalBytes)}` })
+            } catch (e: any) {
+                setUploadMsg({ type: 'error', text: e.message ?? 'Error al subir la imagen' })
+            } finally {
+                setUploading(n => n - 1)
+            }
+        }
+    }
+
     const editor = useEditor({
         extensions: [
             StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
             TextAlign.configure({ types: ['heading', 'paragraph'] }),
             Typography,
             Link.configure({ openOnClick: false }),
-            Image,
+            ArticleImage,
         ],
         content,
         editorProps: {
             attributes: {
                 class: 'academic-editor-content focus:outline-none min-h-[400px]',
             },
+            handlePaste: (_view, event) => {
+                const files = Array.from(event.clipboardData?.files ?? [])
+                if (!files.some(f => f.type.startsWith('image/'))) return false
+                event.preventDefault()
+                void insertImages(files)
+                return true
+            },
+            handleDrop: (view, event, _slice, moved) => {
+                if (moved) return false
+                const files = Array.from(event.dataTransfer?.files ?? [])
+                if (!files.some(f => f.type.startsWith('image/'))) return false
+                event.preventDefault()
+                const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+                void insertImages(files, pos)
+                return true
+            },
         },
         onUpdate: ({ editor }) => {
             onChange(editor.getHTML())
         },
     })
+
+    useEffect(() => {
+        editorRef.current = editor
+    }, [editor])
 
     if (!editor) return null
 
@@ -103,6 +210,22 @@ export function AcademicEditor({ content, onChange, placeholder }: Props) {
                     <Quote className="w-4 h-4" />
                 </ToolbarBtn>
                 <div className="w-px h-5 bg-gray-700 mx-1" />
+                <ToolbarBtn onClick={() => fileInputRef.current?.click()} active={false} title="Insertar imagen (también podés pegarla o arrastrarla)">
+                    {uploading > 0 ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+                </ToolbarBtn>
+                <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    onChange={e => {
+                        const files = Array.from(e.target.files ?? [])
+                        e.target.value = ''
+                        void insertImages(files)
+                    }}
+                />
+                <div className="w-px h-5 bg-gray-700 mx-1" />
                 <ToolbarBtn onClick={() => editor.chain().focus().undo().run()} active={false} title="Deshacer">
                     <Undo className="w-4 h-4" />
                 </ToolbarBtn>
@@ -110,6 +233,12 @@ export function AcademicEditor({ content, onChange, placeholder }: Props) {
                     <Redo className="w-4 h-4" />
                 </ToolbarBtn>
             </div>
+
+            {(uploading > 0 || uploadMsg) && (
+                <div className={`px-3 py-1.5 text-xs border-b border-gray-700 ${uploadMsg?.type === 'error' && !uploading ? 'bg-red-500/10 text-red-400' : 'bg-gray-800 text-gray-400'}`}>
+                    {uploading > 0 ? 'Comprimiendo y subiendo imagen…' : uploadMsg?.text}
+                </div>
+            )}
 
             {/* Editor Area */}
             <div className="p-6 bg-white text-gray-900 academic-editor-wrapper">
@@ -190,6 +319,18 @@ export function AcademicEditor({ content, onChange, placeholder }: Props) {
 
         .academic-editor-wrapper .academic-editor-content li {
           margin-bottom: 0.4em;
+        }
+
+        .academic-editor-wrapper .academic-editor-content img {
+          display: block;
+          max-width: 100%;
+          height: auto;
+          margin: 1.5rem auto;
+          border-radius: 0.375rem;
+        }
+
+        .academic-editor-wrapper .academic-editor-content img.ProseMirror-selectednode {
+          outline: 3px solid #d97706;
         }
       `}</style>
         </div>

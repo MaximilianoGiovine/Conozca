@@ -114,6 +114,8 @@ services:
     volumes:
       # PDFs de la revista servidos como archivos estáticos por Nginx
       - /opt/conozca/revistas:/opt/revistas:ro
+      # Imágenes de artículos subidas desde el CMS (escritas por el frontend)
+      - /opt/conozca/uploads:/opt/uploads:ro
     networks:
       - conozca-net
 
@@ -140,6 +142,11 @@ services:
       # Para el SSR (server-side) y el cliente
       NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://204.168.239.69:8080}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIn0.eophVLAd8eEEHjbwqlJ4g3ikGgX-XqOzgSRpeT0nDMw}
+      # Carpeta donde se guardan las imágenes de los artículos
+      UPLOADS_DIR: /app/uploads
+    volumes:
+      # En el host: sudo mkdir -p /opt/conozca/uploads && sudo chown 1001:1001 /opt/conozca/uploads
+      - /opt/conozca/uploads:/app/uploads
     ports:
       - "3000:3000"
     networks:
