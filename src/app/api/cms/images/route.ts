@@ -3,7 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { createClient } from '@/lib/supabase/server'
-import { putPublicObject } from '@/shared/lib/r2'
+import { putPublicObject, R2ConfigError } from '@/shared/lib/r2'
 
 const MAX_VARIANT_BYTES = 2 * 1024 * 1024
 const MAX_DIMENSION = 4000
@@ -68,6 +68,13 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ src, srcset, width: large.width, height: large.height }, { status: 201 })
     } catch (e: any) {
         console.error('[/api/cms/images]', e)
-        return NextResponse.json({ error: 'No se pudo guardar la imagen' }, { status: 500 })
+        // Motivo concreto para el editor (ya autenticado), sin exponer credenciales:
+        // configuración faltante, o el código de error que devolvió R2 (InvalidAccessKeyId, NoSuchBucket, AccessDenied…)
+        const reason = e instanceof R2ConfigError
+            ? e.message
+            : e?.$metadata ? `R2 rechazó la subida (${e.name ?? e.Code ?? e.$metadata.httpStatusCode})`
+            : e?.code === 'ENOTFOUND' || e?.code === 'ECONNREFUSED' ? `No se pudo conectar con R2 (${e.code})`
+            : null
+        return NextResponse.json({ error: reason ? `No se pudo guardar la imagen: ${reason}` : 'No se pudo guardar la imagen' }, { status: 500 })
     }
 }

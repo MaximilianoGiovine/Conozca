@@ -13,9 +13,12 @@ import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
 
 let client: S3Client | null = null
 
+/** Error de configuración (variables de entorno faltantes): no contiene secretos, se puede mostrar al editor. */
+export class R2ConfigError extends Error {}
+
 function env(name: string): string {
     const value = process.env[name]
-    if (!value) throw new Error(`Falta la variable de entorno ${name} (almacenamiento R2)`)
+    if (!value) throw new R2ConfigError(`Falta la variable de entorno ${name} en el servidor`)
     return value
 }
 

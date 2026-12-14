@@ -127,7 +127,8 @@ export function AcademicEditor({ content, onChange, placeholder }: Props) {
 
     const editor = useEditor({
         extensions: [
-            StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
+            // StarterKit v3 ya trae Link: se desactiva acá para usar la configuración propia de abajo
+            StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: false }),
             TextAlign.configure({ types: ['heading', 'paragraph'] }),
             Typography,
             Link.configure({ openOnClick: false }),
