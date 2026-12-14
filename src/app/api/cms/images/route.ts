@@ -1,16 +1,15 @@
 // Subida de imágenes para el contenido de los artículos.
-// El navegador ya las envía comprimidas (WebP/JPEG); acá solo se valida y se guarda en disco.
+// El navegador ya las envía comprimidas (WebP/JPEG); acá solo se valida y se sube a Cloudflare R2.
 import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import path from 'node:path'
 import { createClient } from '@/lib/supabase/server'
-import { UPLOADS_DIR, UPLOADS_PUBLIC_PATH } from '@/shared/lib/uploads'
+import { putPublicObject } from '@/shared/lib/r2'
 
 const MAX_VARIANT_BYTES = 2 * 1024 * 1024
 const MAX_DIMENSION = 4000
 
 type Kind = 'webp' | 'jpg'
+const CONTENT_TYPES: Record<Kind, string> = { webp: 'image/webp', jpg: 'image/jpeg' }
 
 function detectKind(buf: Buffer): Kind | null {
     if (buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'webp'
@@ -58,19 +57,13 @@ export async function POST(request: NextRequest) {
         if (!large) return NextResponse.json({ error: 'No se envió ninguna imagen' }, { status: 400 })
 
         const now = new Date()
-        const relDir = path.posix.join('articulos', String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'))
-        const absDir = path.join(UPLOADS_DIR, relDir)
-        await mkdir(absDir, { recursive: true })
-
+        const prefix = `articulos/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}`
         const id = randomUUID()
-        const save = async (v: NonNullable<typeof large>) => {
-            const name = `${id}-${v.width}.${v.kind}`
-            await writeFile(path.join(absDir, name), v.buf, { flag: 'wx' })
-            return `${UPLOADS_PUBLIC_PATH}/${relDir}/${name}`
-        }
+        const save = (v: NonNullable<typeof large>) =>
+            putPublicObject(`${prefix}/${id}-${v.width}.${v.kind}`, v.buf, CONTENT_TYPES[v.kind])
 
-        const src = await save(large)
-        const srcset = small ? `${await save(small)} ${small.width}w, ${src} ${large.width}w` : null
+        const [src, smallSrc] = await Promise.all([save(large), small ? save(small) : null])
+        const srcset = small && smallSrc ? `${smallSrc} ${small.width}w, ${src} ${large.width}w` : null
 
         return NextResponse.json({ src, srcset, width: large.width, height: large.height }, { status: 201 })
     } catch (e: any) {
