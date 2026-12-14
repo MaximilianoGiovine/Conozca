@@ -72,8 +72,9 @@ export async function POST(request: NextRequest) {
         // configuración faltante, o el código de error que devolvió R2 (InvalidAccessKeyId, NoSuchBucket, AccessDenied…)
         const reason = e instanceof R2ConfigError
             ? e.message
+            // Los errores de red también traen $metadata, por eso van primero
+            : ['ENOTFOUND', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET'].includes(e?.code) ? `No se pudo conectar con R2 (${e.code}${e.hostname ? ` ${e.hostname}` : ''}): revisá R2_ACCOUNT_ID`
             : e?.$metadata ? `R2 rechazó la subida (${e.name ?? e.Code ?? e.$metadata.httpStatusCode})`
-            : e?.code === 'ENOTFOUND' || e?.code === 'ECONNREFUSED' ? `No se pudo conectar con R2 (${e.code})`
             : null
         return NextResponse.json({ error: reason ? `No se pudo guardar la imagen: ${reason}` : 'No se pudo guardar la imagen' }, { status: 500 })
     }
