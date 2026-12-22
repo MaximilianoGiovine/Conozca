@@ -32,7 +32,11 @@ export interface ArticleListItem {
 export interface CommentListItem {
     id: string
     content: string
+    author_name: string | null
     is_approved: boolean
+    is_spam: boolean
+    spam_reason: string | null
+    ip_hash: string | null
     created_at: string
     article?: { slug: string; translations?: Array<{ title: string; language_code: string }> }
     user?: { email: string; full_name: string | null }

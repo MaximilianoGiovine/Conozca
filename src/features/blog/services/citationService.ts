@@ -9,7 +9,13 @@ export interface CitationData {
   publishedAt: string | null;
   slug: string;
   siteUrl?: string;
+  /** URL completa del artículo (con el prefijo de idioma); si falta se arma con siteUrl + slug. */
+  url?: string;
+  /** Idioma de la cita: fechas y "sin fecha" se escriben en ese idioma. */
+  locale?: string;
 }
+
+const NO_DATE: Record<string, string> = { es: 's.f.', en: 'n.d.', fr: 's.d.', pt: 's.d.' };
 
 const MAGAZINE_NAME = 'Revista Conozca';
 const DEFAULT_SITE_URL = 'https://conozca.org';
@@ -46,15 +52,15 @@ function getYear(dateString: string): string {
   return new Date(dateString).getFullYear().toString();
 }
 
-function buildArticleUrl(slug: string, siteUrl: string): string {
-  return `${siteUrl}/blog/${slug}`;
+function buildArticleUrl(data: CitationData): string {
+  return data.url || `${data.siteUrl || DEFAULT_SITE_URL}/blog/${data.slug}`;
 }
 
 // ─── APA 7th Edition ─────────────────────────────────────────────
 // Format: Apellido, N. (Año). Título del artículo. *Revista Conozca*. URL
 export function generateAPA(data: CitationData): string {
-  const url = buildArticleUrl(data.slug, data.siteUrl || DEFAULT_SITE_URL);
-  const year = data.publishedAt ? getYear(data.publishedAt) : 's.f.';
+  const url = buildArticleUrl(data);
+  const year = data.publishedAt ? getYear(data.publishedAt) : (NO_DATE[data.locale ?? 'es'] ?? 's.f.');
 
   if (!data.authorName) {
     return `${data.title}. (${year}). ${MAGAZINE_NAME}. ${url}`;
@@ -70,8 +76,8 @@ export function generateAPA(data: CitationData): string {
 // ─── Chicago 17th Edition (Notes-Bibliography) ──────────────────
 // Format: Apellido, Nombre. "Título del artículo." *Revista Conozca*, Fecha. URL
 export function generateChicago(data: CitationData): string {
-  const url = buildArticleUrl(data.slug, data.siteUrl || DEFAULT_SITE_URL);
-  const datePart = data.publishedAt ? formatDateLong(data.publishedAt) : '';
+  const url = buildArticleUrl(data);
+  const datePart = data.publishedAt ? formatDateLong(data.publishedAt, data.locale) : '';
 
   if (!data.authorName) {
     return `"${data.title}." ${MAGAZINE_NAME}${datePart ? `, ${datePart}` : ''}. ${url}`;
@@ -86,8 +92,8 @@ export function generateChicago(data: CitationData): string {
 // ─── Turabian ────────────────────────────────────────────────────
 // Format: Apellido, Nombre. "Título del artículo." *Revista Conozca*. Fecha. URL
 export function generateTurabian(data: CitationData): string {
-  const url = buildArticleUrl(data.slug, data.siteUrl || DEFAULT_SITE_URL);
-  const datePart = data.publishedAt ? formatDateLong(data.publishedAt) : '';
+  const url = buildArticleUrl(data);
+  const datePart = data.publishedAt ? formatDateLong(data.publishedAt, data.locale) : '';
 
   if (!data.authorName) {
     return `"${data.title}." ${MAGAZINE_NAME}. ${datePart ? `${datePart}. ` : ''}${url}`;

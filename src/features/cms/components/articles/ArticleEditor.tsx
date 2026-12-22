@@ -167,6 +167,7 @@ export function ArticleEditor({ articleId, initialData }: Props) {
                 slug: slug || 'preview',
                 content: sanitizedPreviewContent,
                 categoryName: CATEGORIES.find(c => c.id === categoryId)?.label || null,
+                locale: previewArticle?.language_code ?? 'es',
             }
             await generateArticlePdf(pdfData)
         } catch (error) {

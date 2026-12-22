@@ -146,8 +146,17 @@ services:
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY}
       R2_BUCKET: ${R2_BUCKET}
       R2_PUBLIC_URL: ${R2_PUBLIC_URL}
+      # Comentarios y reacciones (ver .env.example)
+      COMMENTS_SECRET: ${COMMENTS_SECRET:-}
+      TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-false}
+      # Traducción contextual de artículos (ver .env.example)
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_TRANSLATION_MODEL: ${ANTHROPIC_TRANSLATION_MODEL:-}
+      DEEPL_API_KEY: ${DEEPL_API_KEY:-}
+    # Solo accesible desde el propio servidor (health checks de scripts/deploy.sh).
+    # El público entra únicamente por nginx, que aplica límites, timeouts y la IP real.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     networks:
       - conozca-net
 

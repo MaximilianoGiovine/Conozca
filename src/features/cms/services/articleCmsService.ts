@@ -57,9 +57,23 @@ export const articleCmsService = {
 
         if (articleError) throw articleError
 
-        // Upsert translations. A save from the CMS always yields a canonical
-        // version — clear any machine-translation flag left by the reader.
+        // Las traducciones automáticas que el editor no modificó se dejan como están
+        // (permanentes y marcadas como automáticas). Lo que el editor cambió pasa a
+        // ser la versión canónica.
+        const { data: current } = await supabase
+            .from('article_translations')
+            .select('language_code, title, content, excerpt, is_machine_translated')
+            .eq('article_id', articleId)
+        const unchangedMachine = (t: ArticleDraft['translations'][number]) => {
+            const row = current?.find(r => r.language_code === t.language_code)
+            return Boolean(row?.is_machine_translated
+                && row.title === t.title
+                && row.content === t.content
+                && (row.excerpt ?? '') === (t.excerpt ?? ''))
+        }
+
         for (const t of draft.translations) {
+            if (unchangedMachine(t)) continue
             const { error } = await supabase
                 .from('article_translations')
                 .upsert({

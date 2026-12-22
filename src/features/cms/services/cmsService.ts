@@ -17,7 +17,7 @@ export const cmsService = {
             safeCount(supabase.from('categories').select('id', { count: 'exact', head: true }) as any),
             safeCount(supabase.from('authors').select('id', { count: 'exact', head: true }) as any),
             safeCount(supabase.from('users').select('id', { count: 'exact', head: true }) as any),
-            safeCount(supabase.from('comments').select('id', { count: 'exact', head: true }).eq('is_approved', false) as any),
+            safeCount(supabase.from('comments').select('id', { count: 'exact', head: true }).eq('is_approved', false).eq('is_spam', false) as any),
             safeCount(supabase.from('comments').select('id', { count: 'exact', head: true }) as any),
         ])
 
@@ -84,25 +84,73 @@ export const cmsService = {
         }
     },
 
-    async getComments(): Promise<CommentListItem[]> {
+    async getComments(limit = 500): Promise<CommentListItem[]> {
         const supabase = await createClient()
         const { data, error } = await supabase
             .from('comments')
             .select(`
-        id, content, is_approved, created_at,
+        id, content, author_name, is_approved, is_spam, spam_reason, ip_hash, created_at,
         article:articles(slug, translations:article_translations(title, language_code)),
         user:users(email, full_name)
       `)
             .order('created_at', { ascending: false })
+            .limit(limit)
 
         if (error) throw error
         return (data as unknown as CommentListItem[]) ?? []
     },
 
-    async approveComment(id: string): Promise<void> {
+    /** approve | unapprove | spam | not_spam | block (marca spam y bloquea al remitente). */
+    async moderateComment(id: string, action: 'approve' | 'unapprove' | 'spam' | 'not_spam' | 'block'): Promise<{ affected?: number }> {
         const supabase = await createClient()
-        const { error } = await supabase.from('comments').update({ is_approved: true }).eq('id', id)
+        const patch: Record<string, unknown> =
+            action === 'approve' ? { is_approved: true, is_spam: false }
+            : action === 'unapprove' ? { is_approved: false }
+            : action === 'not_spam' ? { is_spam: false, is_approved: false }
+            : { is_spam: true, is_approved: false }
+        const { data, error } = await supabase.from('comments').update(patch).eq('id', id).select('ip_hash').maybeSingle()
         if (error) throw error
+
+        // "No es spam" también desbloquea al remitente, si estaba bloqueado
+        if (action === 'not_spam' && data?.ip_hash) {
+            const { error: unblockError } = await supabase.from('comment_blocked_senders').delete().eq('ip_hash', data.ip_hash)
+            if (unblockError) throw unblockError
+        }
+
+        if (action === 'block') {
+            const ipHash = data?.ip_hash
+            if (!ipHash) throw new Error('Este comentario no tiene datos de remitente para bloquear')
+            const { error: blockError } = await supabase
+                .from('comment_blocked_senders')
+                .upsert({ ip_hash: ipHash, reason: 'Bloqueado desde la moderación' }, { onConflict: 'ip_hash' })
+            if (blockError) throw blockError
+            // Todo lo pendiente del mismo remitente pasa a spam
+            const { data: others, error: othersError } = await supabase
+                .from('comments')
+                .update({ is_spam: true, is_approved: false })
+                .eq('ip_hash', ipHash)
+                .eq('is_approved', false)
+                .select('id')
+            if (othersError) throw othersError
+            return { affected: others?.length ?? 0 }
+        }
+        return {}
+    },
+
+    async bulkModerate(ids: string[], action: 'approve' | 'spam' | 'delete'): Promise<void> {
+        const supabase = await createClient()
+        const query = action === 'delete'
+            ? supabase.from('comments').delete().in('id', ids)
+            : supabase.from('comments').update(action === 'approve' ? { is_approved: true, is_spam: false } : { is_spam: true, is_approved: false }).in('id', ids)
+        const { error } = await query
+        if (error) throw error
+    },
+
+    async deleteAllSpam(): Promise<number> {
+        const supabase = await createClient()
+        const { data, error } = await supabase.from('comments').delete().eq('is_spam', true).select('id')
+        if (error) throw error
+        return data?.length ?? 0
     },
 
     async deleteComment(id: string): Promise<void> {

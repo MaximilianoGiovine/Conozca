@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { translateArticleToAllLanguages } from '@/features/cms/services/translationService'
+import { requireCmsRole } from '@/features/cms/services/cmsAuth'
+
+// Traducir con Claude un artículo largo a tres idiomas puede llevar varios minutos.
+export const maxDuration = 600
 
 export async function POST(request: NextRequest) {
+    // Cada traducción tiene costo: solo para el equipo editorial.
+    const auth = await requireCmsRole(['superadmin', 'admin', 'editor'])
+    if (auth.error) return auth.error
+
     try {
         const { title, content, excerpt, sourceLang } = await request.json()
 

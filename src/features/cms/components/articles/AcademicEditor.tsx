@@ -9,9 +9,10 @@ import Image from '@tiptap/extension-image'
 import {
     Bold, Italic, AlignLeft, AlignCenter, AlignRight, AlignJustify,
     Heading1, Heading2, Heading3, List, ListOrdered, Quote, Link as LinkIcon,
-    Undo, Redo, ImagePlus, Loader2
+    Undo, Redo, ImagePlus, Loader2, Table as TableIcon, Rows3, Columns3, Trash2, Merge, Split, PaintBucket
 } from 'lucide-react'
-import { compressImage } from '../../lib/compressImage'
+import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
+import { uploadArticleImage as uploadImage, IMAGE_SIZES } from '../../lib/uploadArticleImage'
 
 /** Imagen con srcset/sizes y carga diferida, para que el artículo público cargue rápido. */
 const ArticleImage = Image.extend({
@@ -28,30 +29,36 @@ const ArticleImage = Image.extend({
     },
 })
 
-// El artículo se muestra con un ancho máximo de 896px (max-w-4xl)
-const IMAGE_SIZES = '(max-width: 896px) 100vw, 896px'
 
-async function uploadImage(file: File) {
-    const { large, small, mime } = await compressImage(file)
-    const ext = mime === 'image/webp' ? 'webp' : 'jpg'
-    const form = new FormData()
-    form.append('large', large.blob, `large.${ext}`)
-    form.append('large_width', String(large.width))
-    form.append('large_height', String(large.height))
-    if (small) {
-        form.append('small', small.blob, `small.${ext}`)
-        form.append('small_width', String(small.width))
-        form.append('small_height', String(small.height))
-    }
-    const res = await fetch('/api/cms/images', { method: 'POST', body: form })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(data.error ?? 'Error al subir la imagen')
-    return {
-        data: data as { src: string; srcset: string | null; width: number; height: number },
-        originalBytes: file.size,
-        finalBytes: large.blob.size + (small?.blob.size ?? 0),
-    }
+/**
+ * Atributos de formato de celda que se conservan al importar desde Word:
+ * color de fondo, color de texto y alineación vertical.
+ */
+const cellFormatAttributes = {
+    backgroundColor: {
+        default: null,
+        parseHTML: (el: HTMLElement) => el.style.backgroundColor || null,
+        renderHTML: (attrs: Record<string, any>) => attrs.backgroundColor ? { style: `background-color: ${attrs.backgroundColor}` } : {},
+    },
+    textColor: {
+        default: null,
+        parseHTML: (el: HTMLElement) => el.style.color || null,
+        renderHTML: (attrs: Record<string, any>) => attrs.textColor ? { style: `color: ${attrs.textColor}` } : {},
+    },
+    verticalAlign: {
+        default: null,
+        parseHTML: (el: HTMLElement) => ['middle', 'bottom'].includes(el.style.verticalAlign) ? el.style.verticalAlign : null,
+        renderHTML: (attrs: Record<string, any>) => attrs.verticalAlign ? { style: `vertical-align: ${attrs.verticalAlign}` } : {},
+    },
 }
+const ArticleTableCell = TableCell.extend({
+    addAttributes() { return { ...this.parent?.(), ...cellFormatAttributes } },
+})
+const ArticleTableHeader = TableHeader.extend({
+    addAttributes() { return { ...this.parent?.(), ...cellFormatAttributes } },
+})
+
+const CELL_COLORS = ['#FFFFFF', '#F2F2F2', '#D9E2F3', '#E2EFD9', '#FFF2CC', '#FBE4D5', '#4472C4', '#1F3864']
 
 function altFromFilename(name: string) {
     return name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim()
@@ -133,6 +140,10 @@ export function AcademicEditor({ content, onChange, placeholder }: Props) {
             Typography,
             Link.configure({ openOnClick: false }),
             ArticleImage,
+            Table.configure({ resizable: false }),
+            TableRow,
+            ArticleTableHeader,
+            ArticleTableCell,
         ],
         content,
         editorProps: {
@@ -164,6 +175,14 @@ export function AcademicEditor({ content, onChange, placeholder }: Props) {
     useEffect(() => {
         editorRef.current = editor
     }, [editor])
+
+    // Contenido reemplazado desde afuera (importar un Word, cambiar de idioma): se carga en el editor
+    useEffect(() => {
+        if (!editor || editor.isDestroyed) return
+        if (content !== editor.getHTML()) editor.commands.setContent(content || '', { emitUpdate: false })
+    }, [content, editor])
+
+    const [showColors, setShowColors] = useState(false)
 
     if (!editor) return null
 
@@ -226,6 +245,64 @@ export function AcademicEditor({ content, onChange, placeholder }: Props) {
                         void insertImages(files)
                     }}
                 />
+                <div className="w-px h-5 bg-gray-700 mx-1" />
+                <ToolbarBtn onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} active={false} title="Insertar cuadro (tabla)">
+                    <TableIcon className="w-4 h-4" />
+                </ToolbarBtn>
+                {editor.isActive('table') && (
+                    <>
+                        <ToolbarBtn onClick={() => editor.chain().focus().addRowAfter().run()} active={false} title="Agregar fila debajo">
+                            <Rows3 className="w-4 h-4" />
+                        </ToolbarBtn>
+                        <ToolbarBtn onClick={() => editor.chain().focus().addColumnAfter().run()} active={false} title="Agregar columna a la derecha">
+                            <Columns3 className="w-4 h-4" />
+                        </ToolbarBtn>
+                        <ToolbarBtn onClick={() => editor.chain().focus().mergeCells().run()} active={false} title="Combinar celdas seleccionadas">
+                            <Merge className="w-4 h-4" />
+                        </ToolbarBtn>
+                        <ToolbarBtn onClick={() => editor.chain().focus().splitCell().run()} active={false} title="Dividir celda">
+                            <Split className="w-4 h-4" />
+                        </ToolbarBtn>
+                        <ToolbarBtn onClick={() => editor.chain().focus().toggleHeaderRow().run()} active={false} title="Fila de encabezado">
+                            <span className="text-[10px] font-bold w-4 h-4 inline-flex items-center justify-center">TH</span>
+                        </ToolbarBtn>
+                        <div className="relative">
+                            <ToolbarBtn onClick={() => setShowColors(v => !v)} active={showColors} title="Color de fondo de la celda">
+                                <PaintBucket className="w-4 h-4" />
+                            </ToolbarBtn>
+                            {showColors && (
+                                <div className="absolute z-20 top-full left-0 mt-1 flex gap-1 p-1.5 bg-gray-800 border border-gray-700 rounded-lg shadow-lg">
+                                    {CELL_COLORS.map(c => (
+                                        <button
+                                            key={c}
+                                            type="button"
+                                            title={c}
+                                            className="w-5 h-5 rounded border border-gray-600"
+                                            style={{ backgroundColor: c }}
+                                            onClick={() => {
+                                                const dark = c === '#4472C4' || c === '#1F3864'
+                                                editor.chain().focus()
+                                                    .setCellAttribute('backgroundColor', c === '#FFFFFF' ? null : c)
+                                                    .setCellAttribute('textColor', dark ? '#FFFFFF' : null)
+                                                    .run()
+                                                setShowColors(false)
+                                            }}
+                                        />
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                        <ToolbarBtn onClick={() => editor.chain().focus().deleteRow().run()} active={false} title="Eliminar fila">
+                            <span className="text-[10px] font-bold w-4 h-4 inline-flex items-center justify-center">−F</span>
+                        </ToolbarBtn>
+                        <ToolbarBtn onClick={() => editor.chain().focus().deleteColumn().run()} active={false} title="Eliminar columna">
+                            <span className="text-[10px] font-bold w-4 h-4 inline-flex items-center justify-center">−C</span>
+                        </ToolbarBtn>
+                        <ToolbarBtn onClick={() => editor.chain().focus().deleteTable().run()} active={false} title="Eliminar cuadro">
+                            <Trash2 className="w-4 h-4" />
+                        </ToolbarBtn>
+                    </>
+                )}
                 <div className="w-px h-5 bg-gray-700 mx-1" />
                 <ToolbarBtn onClick={() => editor.chain().focus().undo().run()} active={false} title="Deshacer">
                     <Undo className="w-4 h-4" />
@@ -332,6 +409,44 @@ export function AcademicEditor({ content, onChange, placeholder }: Props) {
 
         .academic-editor-wrapper .academic-editor-content img.ProseMirror-selectednode {
           outline: 3px solid #d97706;
+        }
+
+        .academic-editor-wrapper .academic-editor-content table {
+          border-collapse: collapse;
+          width: 100%;
+          margin: 1.5rem 0;
+          table-layout: auto;
+        }
+
+        .academic-editor-wrapper .academic-editor-content td,
+        .academic-editor-wrapper .academic-editor-content th {
+          border: 1px solid #9ca3af;
+          padding: 0.4rem 0.6rem;
+          vertical-align: top;
+          position: relative;
+          min-width: 2em;
+        }
+
+        .academic-editor-wrapper .academic-editor-content th {
+          font-weight: 700;
+          background: #f3f4f6;
+        }
+
+        .academic-editor-wrapper .academic-editor-content td p,
+        .academic-editor-wrapper .academic-editor-content th p {
+          margin: 0;
+          text-indent: 0;
+          text-align: left;
+          font-size: 0.9rem;
+          line-height: 1.5;
+        }
+
+        .academic-editor-wrapper .academic-editor-content .selectedCell::after {
+          content: '';
+          position: absolute;
+          inset: 0;
+          background: rgba(217, 119, 6, 0.15);
+          pointer-events: none;
         }
       `}</style>
         </div>

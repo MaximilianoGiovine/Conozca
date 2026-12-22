@@ -1,5 +1,17 @@
-// Translation service using DeepL API
+// Servicio de traducción de artículos.
+// Motor principal: Claude (traducción contextual, ver claudeTranslation.ts).
+// Respaldo: DeepL, solo si no hay credenciales de Anthropic configuradas.
 import type { TranslationLanguage } from '../types/cms'
+import { isClaudeTranslationConfigured, translateArticleWithClaude } from './claudeTranslation'
+
+export type TranslationEngine = 'claude' | 'deepl'
+
+/** Motor que se usará para las traducciones nuevas, o null si no hay ninguno. */
+export function activeTranslationEngine(): TranslationEngine | null {
+    if (isClaudeTranslationConfigured()) return 'claude'
+    if (DEEPL_API_KEY.length > 0) return 'deepl'
+    return null
+}
 
 const DEEPL_TARGET_MAP: Record<TranslationLanguage, string> = {
     es: 'ES',
@@ -12,7 +24,7 @@ const DEEPL_API_URL = 'https://api-free.deepl.com/v2/translate'
 const DEEPL_API_KEY = process.env.DEEPL_API_KEY ?? ''
 
 export function isTranslationConfigured(): boolean {
-    return DEEPL_API_KEY.length > 0
+    return activeTranslationEngine() !== null
 }
 
 export async function translateText(
@@ -58,6 +70,9 @@ export async function translateArticleTo(
     fields: { title: string; content: string; excerpt: string },
     sourceLang?: string,
 ): Promise<{ title: string; content: string; excerpt: string }> {
+    if (isClaudeTranslationConfigured()) {
+        return translateArticleWithClaude(fields, sourceLang ?? 'es', target)
+    }
     const [title, content, excerpt] = await Promise.all([
         translateText(fields.title, target, sourceLang),
         translateText(fields.content, target, sourceLang),
@@ -78,14 +93,13 @@ export async function translateArticleToAllLanguages(
 ): Promise<Record<TranslationLanguage, { title: string; content: string; excerpt: string }>> {
     const targets: TranslationLanguage[] = ['es', 'en', 'fr', 'pt']
 
+    const source = sourceLang ?? 'es'
     const results = await Promise.all(
         targets.map(async (lang) => {
-            const [tTitle, tContent, tExcerpt] = await Promise.all([
-                translateText(title, lang, sourceLang),
-                translateText(content, lang, sourceLang),
-                excerpt ? translateText(excerpt, lang, sourceLang) : Promise.resolve(''),
-            ])
-            return { lang, title: tTitle, content: tContent, excerpt: tExcerpt }
+            // El idioma de origen no se traduce: se devuelve tal cual.
+            if (sourceLang && lang === sourceLang) return { lang, title, content, excerpt }
+            const t = await translateArticleTo(lang, { title, content, excerpt }, source)
+            return { lang, ...t }
         })
     )
 
