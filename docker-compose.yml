@@ -149,10 +149,9 @@ services:
       # Comentarios y reacciones (ver .env.example)
       COMMENTS_SECRET: ${COMMENTS_SECRET:-}
       TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-false}
-      # Traducción contextual de artículos (ver .env.example)
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANTHROPIC_TRANSLATION_MODEL: ${ANTHROPIC_TRANSLATION_MODEL:-}
+      # Traducción de artículos: worker local y/o DeepL (ver .env.example)
       DEEPL_API_KEY: ${DEEPL_API_KEY:-}
+      TRANSLATION_WORKER_TOKEN: ${TRANSLATION_WORKER_TOKEN:-}
     # Solo accesible desde el propio servidor (health checks de scripts/deploy.sh).
     # El público entra únicamente por nginx, que aplica límites, timeouts y la IP real.
     ports:

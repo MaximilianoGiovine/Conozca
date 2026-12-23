@@ -269,6 +269,7 @@
         "error_duplicate": "Ce commentaire a déjà été envoyé.",
         "error_expired": "Le formulaire a expiré. Rechargez la page et réessayez.",
         "error_generic": "Le commentaire n'a pas pu être envoyé. Réessayez plus tard.",
+        "translationQueued": "Cet article n'est pas encore disponible dans votre langue. Sa traduction est prévue ; en attendant, vous pouvez lire la version originale.",
         "translationFailed": "Nous n'avons pas pu traduire cet article dans votre langue pour le moment. La version originale est affichée ; réessayez plus tard.",
         "translationUpdating": "Nous mettons à jour cette traduction avec la dernière version de l'article. La page se mettra à jour d'elle-même dans quelques instants."
     },

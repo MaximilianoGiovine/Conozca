@@ -9,12 +9,17 @@
 // vuelve a traducir sola, aunque cambie el original o el motor: los artículos son
 // fijos y su traducción no debe variar. Solo un editor puede cambiarla desde el CMS.
 
+import { createHash } from 'node:crypto'
 import { createServiceClient } from '@/lib/supabase/server'
 import {
     activeTranslationEngine,
+    assertSameStructure,
     translateArticleTo,
+    type ArticleFields,
+    type TranslationEngine,
 } from '@/features/cms/services/translationService'
 import type { TranslationLanguage } from '@/features/cms/types/cms'
+import { holdLease, isClaimable, isWorkerConfigured, releaseLease, requestedKeys, settle } from './translationQueue'
 
 const SUPPORTED: readonly TranslationLanguage[] = ['es', 'en', 'fr', 'pt']
 
@@ -71,7 +76,7 @@ export function computeTranslationStatus(
     if (!isMissing(existing)) return 'ready'
     if (!source || source.language_code === locale) return 'unavailable'
     if (inFlight.has(`${articleId}:${locale}`)) return 'pending'
-    return activeTranslationEngine() ? 'pending' : 'unavailable'
+    return activeTranslationEngine() || isWorkerConfigured() ? 'pending' : 'unavailable'
 }
 
 export async function getTranslationStatus(articleId: string, locale: string): Promise<TranslationStatus> {
@@ -81,7 +86,7 @@ export async function getTranslationStatus(articleId: string, locale: string): P
 // Evita traducir dos veces el mismo artículo e idioma a la vez en este servidor.
 const inFlight = new Map<string, Promise<ReaderTranslation | null>>()
 
-// Si una traducción falla, no se reintenta enseguida (cada intento cuesta).
+// Si una traducción falla, no se reintenta enseguida (cada intento gasta cupo).
 const FAILURE_COOLDOWN_MS = 10 * 60 * 1000
 const failures = new Map<string, number>()
 
@@ -134,10 +139,21 @@ async function translateAndCache(
     const translated = await translateArticleTo(
         targetLocale as TranslationLanguage,
         { title: source.title, content: source.content, excerpt: source.excerpt ?? '' },
-        source.language_code,
+        source.language_code as TranslationLanguage,
     )
 
-    // translateText() de DeepL devuelve el texto sin tocar si falla: nunca guardar eso.
+    return saveTranslation(articleId, targetLocale, source, translated, engine)
+}
+
+/** Guarda una traducción automática; si ya había una versión, gana la existente. */
+async function saveTranslation(
+    articleId: string,
+    targetLocale: string,
+    source: TranslationRow,
+    translated: ArticleFields,
+    engine: TranslationEngine,
+): Promise<ReaderTranslation> {
+    // Si el motor devolvió el texto sin tocar, nunca guardarlo como traducción.
     if (translated.title === source.title && translated.content === source.content) {
         throw new Error('El motor de traducción devolvió el texto sin traducir')
     }
@@ -169,4 +185,105 @@ async function translateAndCache(
     const stored = (await loadRows(articleId)).find(r => r.language_code === targetLocale)
     if (!stored) throw new Error('La traducción no quedó guardada')
     return stored
+}
+
+// ─── Worker local ─────────────────────────────────────────────────
+
+/** Sin pedido de un lector, solo se adelantan los artículos publicados hace poco. */
+const RECENT_MS = 30 * 24 * 60 * 60 * 1000
+/** Orden en que se preparan los idiomas de un artículo. */
+const WORKER_ORDER: readonly TranslationLanguage[] = ['en', 'pt', 'fr', 'es']
+
+export interface TranslationJob extends ArticleFields {
+    articleId: string
+    locale: string
+    sourceLocale: string
+    sourceHash: string
+    /** Lo pidió un lector (no es trabajo adelantado). */
+    requested: boolean
+}
+
+const hashSource = (s: TranslationRow) =>
+    createHash('sha256').update(JSON.stringify([s.language_code, s.title, s.excerpt, s.content])).digest('hex')
+
+/** Próxima traducción para el worker: primero los pedidos de lectores, después lo más nuevo. */
+export async function claimTranslationJob(backlog: boolean): Promise<TranslationJob | null> {
+    for (const key of requestedKeys()) {
+        const [articleId, locale] = key.split(':')
+        const job = isClaimable(articleId, locale) ? await takeJob(articleId, locale, true) : null
+        if (job) return job
+    }
+
+    const now = Date.now()
+    let query = createServiceClient()
+        .from('articles')
+        .select('id, translations:article_translations(language_code, is_machine_translated)')
+        .lte('published_at', new Date(now).toISOString())
+        .order('published_at', { ascending: false })
+    if (!backlog) query = query.gte('published_at', new Date(now - RECENT_MS).toISOString())
+    const { data, error } = await query
+    if (error) throw error
+
+    for (const article of data ?? []) {
+        const rows = article.translations as Pick<TranslationRow, 'language_code' | 'is_machine_translated'>[]
+        if (!rows.some(r => !r.is_machine_translated)) continue
+        for (const locale of WORKER_ORDER) {
+            if (rows.some(r => r.language_code === locale) || !isClaimable(article.id, locale)) continue
+            const job = await takeJob(article.id, locale, false)
+            if (job) return job
+        }
+    }
+    return null
+}
+
+async function takeJob(articleId: string, locale: string, requested: boolean): Promise<TranslationJob | null> {
+    holdLease(articleId, locale) // antes de esperar a la base: evita entregarlo dos veces
+    try {
+        const rows = await loadRows(articleId)
+        const source = pickSource(rows)
+        const missing = isMissing(rows.find(r => r.language_code === locale))
+        if (!missing || !source?.title.trim() || !source.content.trim() || inFlight.has(`${articleId}:${locale}`)) {
+            settle(articleId, locale)
+            return null
+        }
+        return {
+            articleId,
+            locale,
+            sourceLocale: source.language_code,
+            sourceHash: hashSource(source),
+            requested,
+            title: source.title,
+            excerpt: source.excerpt ?? '',
+            content: source.content,
+        }
+    } catch (e) {
+        releaseLease(articleId, locale)
+        throw e
+    }
+}
+
+/** Guarda lo que tradujo el worker, si sigue correspondiendo al original. */
+export async function completeTranslationJob(
+    job: ArticleFields & { articleId: string; locale: string; sourceHash: string },
+): Promise<'saved' | 'source_changed' | 'invalid'> {
+    const rows = await loadRows(job.articleId)
+    if (!isMissing(rows.find(r => r.language_code === job.locale))) {
+        settle(job.articleId, job.locale)
+        return 'saved' // ya hay una versión guardada: es la definitiva
+    }
+    const source = pickSource(rows)
+    if (!source || hashSource(source) !== job.sourceHash) {
+        releaseLease(job.articleId, job.locale)
+        return 'source_changed'
+    }
+    try {
+        assertSameStructure(source.content, job.content)
+    } catch (e) {
+        console.error('[translation-worker] traducción rechazada:', e)
+        return 'invalid'
+    }
+    const { title, content, excerpt } = job
+    await saveTranslation(job.articleId, job.locale, source, { title, content, excerpt }, 'translategemma')
+    settle(job.articleId, job.locale)
+    return 'saved'
 }

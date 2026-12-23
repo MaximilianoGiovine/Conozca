@@ -332,6 +332,7 @@ export function ArticleEditor({ articleId, initialData }: Props) {
                 title={activeTranslation.title}
                 content={activeTranslation.content}
                 excerpt={activeTranslation.excerpt}
+                sourceLang={activeLang}
                 translations={translations}
                 onTranslated={setTranslations}
             />

@@ -7,6 +7,8 @@ interface Props {
     title: string
     content: string
     excerpt: string
+    /** Idioma en el que están title, content y excerpt. */
+    sourceLang: TranslationLanguage
     translations: ArticleTranslationDraft[]
     onTranslated: (translations: ArticleTranslationDraft[]) => void
 }
@@ -18,7 +20,7 @@ const LANG_LABELS: Record<TranslationLanguage, string> = {
     pt: '🇧🇷 Português',
 }
 
-export function TranslationPanel({ title, content, excerpt, translations, onTranslated }: Props) {
+export function TranslationPanel({ title, content, excerpt, sourceLang, translations, onTranslated }: Props) {
     const [loading, setLoading] = useState(false)
     const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle')
     const [error, setError] = useState('')
@@ -37,7 +39,7 @@ export function TranslationPanel({ title, content, excerpt, translations, onTran
             const res = await fetch('/api/cms/translate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ title, content, excerpt }),
+                body: JSON.stringify({ title, content, excerpt, sourceLang }),
             })
             const data = await res.json()
             if (!res.ok) throw new Error(data.error ?? 'Error al traducir')

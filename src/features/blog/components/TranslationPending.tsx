@@ -6,6 +6,8 @@ import { useTranslations } from 'next-intl'
 import { Loader2 } from 'lucide-react'
 
 const POLL_MS = 5000
+// En cola del worker local puede tardar horas: se consulta con calma y sin prometer tiempos.
+const QUEUED_POLL_MS = 60_000
 // Un artículo muy largo puede tardar varios minutos en traducirse.
 const GIVE_UP_MS = 10 * 60 * 1000
 
@@ -24,6 +26,7 @@ export function TranslationPending({ articleId, locale, updating = false }: Prop
     const t = useTranslations('Article')
     const router = useRouter()
     const [failed, setFailed] = useState(false)
+    const [queued, setQueued] = useState(false)
 
     useEffect(() => {
         let cancelled = false
@@ -31,6 +34,7 @@ export function TranslationPending({ articleId, locale, updating = false }: Prop
         const startedAt = Date.now()
 
         const poll = async () => {
+            let isQueued = false
             try {
                 const res = await fetch(`/api/articles/${articleId}/translation`, {
                     method: 'POST',
@@ -43,6 +47,8 @@ export function TranslationPending({ articleId, locale, updating = false }: Prop
                     router.refresh()
                     return
                 }
+                isQueued = data?.status === 'queued'
+                if (data) setQueued(isQueued)
                 if (data?.status === 'failed' || data?.status === 'unavailable' || (!res.ok && res.status !== 429)) {
                     setFailed(true)
                     return
@@ -51,11 +57,11 @@ export function TranslationPending({ articleId, locale, updating = false }: Prop
                 // Error de red pasajero: se reintenta en el próximo ciclo.
             }
             if (cancelled) return
-            if (Date.now() - startedAt > GIVE_UP_MS) {
+            if (!isQueued && Date.now() - startedAt > GIVE_UP_MS) {
                 setFailed(true)
                 return
             }
-            timer = setTimeout(poll, POLL_MS)
+            timer = setTimeout(poll, isQueued ? QUEUED_POLL_MS : POLL_MS)
         }
 
         poll()
@@ -67,9 +73,9 @@ export function TranslationPending({ articleId, locale, updating = false }: Prop
 
     return (
         <div className="max-w-4xl mx-auto px-6 pt-3" role="status" aria-live="polite">
-            {failed ? (
+            {failed || queued ? (
                 <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-                    {t('translationFailed')}
+                    {t(failed ? 'translationFailed' : 'translationQueued')}
                 </p>
             ) : (
                 <p className="inline-flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">

@@ -268,6 +268,7 @@
         "error_duplicate": "Este comentario ya fue enviado.",
         "error_expired": "El formulario expiró. Recargá la página e intentá de nuevo.",
         "error_generic": "No se pudo enviar el comentario. Intentá de nuevo más tarde.",
+        "translationQueued": "Este artículo todavía no está disponible en tu idioma. Ya está en la lista para traducirse; mientras tanto podés leer la versión original.",
         "translationFailed": "No pudimos traducir este artículo a tu idioma en este momento. Se muestra la versión original; probá de nuevo más tarde.",
         "translationUpdating": "Estamos actualizando esta traducción con la versión más reciente del artículo. La página se actualizará sola en unos instantes."
     },

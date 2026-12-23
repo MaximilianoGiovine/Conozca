@@ -3,6 +3,7 @@
 // La página del artículo, si su versión en el idioma del lector falta o está
 // desactualizada, muestra el original y llama a esta ruta cada pocos segundos:
 //  - la primera llamada arranca la traducción y responde enseguida ('pending');
+//    o la deja en cola para el worker local ('queued', ver translationQueue);
 //  - las siguientes informan el estado hasta que queda 'ready' (o 'failed').
 // La traducción puede tardar minutos; así no queda una petición abierta tanto
 // tiempo (que un proxy podría cortar) y se traduce una sola vez por idioma.
@@ -14,6 +15,7 @@ import {
     getTranslationStatus,
     translationRecentlyFailed,
 } from '@/features/blog/services/articleTranslationService'
+import { requestFromWorker, shouldUseWorker, workerRecentlyFailed } from '@/features/blog/services/translationQueue'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -45,10 +47,17 @@ export async function POST(request: NextRequest, { params }: Params) {
         .maybeSingle()
     if (!article) return json({ error: 'not_found' }, 404)
 
-    if (translationRecentlyFailed(articleId, locale)) return json({ status: 'failed' })
-
     const status = await getTranslationStatus(articleId, locale)
     if (status !== 'pending') return json({ status })
+
+    // Con el worker local la traducción puede tardar horas: queda en cola.
+    if (shouldUseWorker(articleId, locale)) {
+        if (workerRecentlyFailed(articleId, locale)) return json({ status: 'failed' })
+        requestFromWorker(articleId, locale)
+        return json({ status: 'queued' }, 202)
+    }
+
+    if (translationRecentlyFailed(articleId, locale)) return json({ status: 'failed' })
 
     // Arranca (o se suma a) la traducción y responde sin esperarla.
     after(

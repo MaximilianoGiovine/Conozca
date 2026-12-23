@@ -1,110 +1,148 @@
-// Servicio de traducción de artículos.
-// Motor principal: Claude (traducción contextual, ver claudeTranslation.ts).
-// Respaldo: DeepL, solo si no hay credenciales de Anthropic configuradas.
+// Servicio de traducción de artículos con DeepL (sirve el plan gratuito, API Free).
+//
+// El SDK oficial elige el servidor según la clave (las gratuitas terminan en ":fx"),
+// la envía en el encabezado Authorization y reintenta los errores temporales.
+import * as deepl from 'deepl-node'
 import type { TranslationLanguage } from '../types/cms'
-import { isClaudeTranslationConfigured, translateArticleWithClaude } from './claudeTranslation'
 
-export type TranslationEngine = 'claude' | 'deepl'
+export interface ArticleFields {
+    title: string
+    content: string
+    excerpt: string
+}
 
-/** Motor que se usará para las traducciones nuevas, o null si no hay ninguno. */
+/** Se guarda en article_translations.translation_engine. */
+export type TranslationEngine = 'deepl' | 'translategemma'
+
+/** Motor que traduce en este servidor, o null si no hay (el worker local va por translationQueue). */
 export function activeTranslationEngine(): TranslationEngine | null {
-    if (isClaudeTranslationConfigured()) return 'claude'
-    if (DEEPL_API_KEY.length > 0) return 'deepl'
-    return null
+    return process.env.DEEPL_API_KEY ? 'deepl' : null
 }
 
-const DEEPL_TARGET_MAP: Record<TranslationLanguage, string> = {
-    es: 'ES',
-    en: 'EN-US',
-    fr: 'FR',
-    pt: 'PT-BR',
-}
-
-const DEEPL_API_URL = 'https://api-free.deepl.com/v2/translate'
-const DEEPL_API_KEY = process.env.DEEPL_API_KEY ?? ''
-
-export function isTranslationConfigured(): boolean {
-    return activeTranslationEngine() !== null
-}
-
-export async function translateText(
-    text: string,
-    targetLanguage: TranslationLanguage,
-    sourceLang?: string
-): Promise<string> {
-    if (!DEEPL_API_KEY) {
-        console.warn('DEEPL_API_KEY not set — skipping translation')
-        return text
-    }
-
-    const params = new URLSearchParams({
-        auth_key: DEEPL_API_KEY,
-        text,
-        target_lang: DEEPL_TARGET_MAP[targetLanguage],
-        tag_handling: 'html', // Preserve HTML tags from TipTap output
-    })
-    if (sourceLang) params.set('source_lang', sourceLang.toUpperCase())
-
-    const response = await fetch(DEEPL_API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params.toString(),
-    })
-
-    if (!response.ok) {
-        const err = await response.text()
-        throw new Error(`DeepL error: ${err}`)
-    }
-
-    const data = await response.json()
-    return data.translations?.[0]?.text ?? text
+const TARGET_CODES: Record<TranslationLanguage, deepl.TargetLanguageCode> = {
+    es: 'es',
+    en: 'en-US',
+    fr: 'fr',
+    pt: 'pt-BR',
 }
 
 /**
- * Translates a single article (title + HTML content + excerpt) into ONE target
- * language. Used for on-demand translation when a reader opens an article that
- * has no version in their locale yet.
+ * Tamaño máximo (caracteres de HTML) de cada parte. DeepL acepta 128 KiB por
+ * petición, y el HTML crece bastante al codificarse para el envío.
  */
+const MAX_CHUNK_CHARS = 30_000
+
+/** Texto de referencia que DeepL usa para elegir términos; no consume cupo. */
+const MAX_CONTEXT_CHARS = 2_000
+
+let client: deepl.Translator | null = null
+function getClient(): deepl.Translator {
+    const key = process.env.DEEPL_API_KEY
+    if (!key) throw new Error('Falta configurar DEEPL_API_KEY.')
+    client ??= new deepl.Translator(key)
+    return client
+}
+
+/** Divide el HTML en bloques sin cortar tablas, listas ni otros contenedores. */
+function splitHtml(html: string): string[] {
+    if (html.length <= MAX_CHUNK_CHARS) return [html]
+    const boundary = /<\/(?:p|h[1-6]|ul|ol|table|blockquote|figure|div|pre)>\s*/gi
+    const chunks: string[] = []
+    let start = 0
+    let lastCut = 0
+    for (let m = boundary.exec(html); m; m = boundary.exec(html)) {
+        const end = m.index + m[0].length
+        const segment = html.slice(start, end)
+        const open = count(segment, /<(table|ul|ol|blockquote|figure|div)\b/gi)
+        const close = count(segment, /<\/(table|ul|ol|blockquote|figure|div)>/gi)
+        if (open !== close) continue
+        // Si este bloque haría pasar el límite, se corta en el anterior.
+        if (end - start > MAX_CHUNK_CHARS && lastCut > start) {
+            chunks.push(html.slice(start, lastCut))
+            start = lastCut
+        }
+        lastCut = end
+    }
+    if (html.length - start > MAX_CHUNK_CHARS && lastCut > start) {
+        chunks.push(html.slice(start, lastCut))
+        start = lastCut
+    }
+    if (start < html.length) chunks.push(html.slice(start))
+    return chunks.filter(c => c.trim())
+}
+
+function count(html: string, re: RegExp): number {
+    return (html.match(re) ?? []).length
+}
+
+/** Rechaza traducciones que perdieron imágenes, cuadros o celdas. */
+export function assertSameStructure(source: string, translated: string) {
+    for (const re of [/<img\b/gi, /<table\b/gi, /<t[dh]\b/gi, /<h[1-6]\b/gi]) {
+        if (count(source, re) !== count(translated, re)) {
+            throw new Error(`La traducción alteró la estructura del artículo (${re.source})`)
+        }
+    }
+}
+
+function plainText(html: string): string {
+    return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/** Errores de DeepL en palabras que le sirvan al equipo editorial. */
+function toFriendlyError(e: unknown): unknown {
+    if (e instanceof deepl.QuotaExceededError) {
+        return new Error('Se agotó el cupo mensual de DeepL. Se renueva con el próximo período.', { cause: e })
+    }
+    if (e instanceof deepl.AuthorizationError) {
+        return new Error('DeepL rechazó la clave. Revisá DEEPL_API_KEY.', { cause: e })
+    }
+    return e
+}
+
+/** Traduce un artículo (título, HTML y resumen) a UN idioma. */
 export async function translateArticleTo(
     target: TranslationLanguage,
-    fields: { title: string; content: string; excerpt: string },
-    sourceLang?: string,
-): Promise<{ title: string; content: string; excerpt: string }> {
-    if (isClaudeTranslationConfigured()) {
-        return translateArticleWithClaude(fields, sourceLang ?? 'es', target)
+    fields: ArticleFields,
+    sourceLang: TranslationLanguage,
+): Promise<ArticleFields> {
+    const translator = getClient()
+    const options: deepl.TranslateTextOptions = {
+        // Registro formal donde el idioma lo distingue; en los demás no tiene efecto.
+        formality: 'prefer_more',
+        // Tema del artículo, para que los términos sean los mismos en todas las partes.
+        context: [fields.title, fields.excerpt, plainText(fields.content)]
+            .filter(Boolean)
+            .join('\n')
+            .slice(0, MAX_CONTEXT_CHARS),
     }
-    const [title, content, excerpt] = await Promise.all([
-        translateText(fields.title, target, sourceLang),
-        translateText(fields.content, target, sourceLang),
-        fields.excerpt ? translateText(fields.excerpt, target, sourceLang) : Promise.resolve(''),
-    ])
-    return { title, content, excerpt }
+    const translate = async (text: string, extra?: deepl.TranslateTextOptions) => {
+        if (!text.trim()) return ''
+        const result = await translator.translateText(text, sourceLang, TARGET_CODES[target], { ...options, ...extra })
+        return result.text
+    }
+
+    try {
+        const title = await translate(fields.title)
+        const excerpt = await translate(fields.excerpt)
+        const parts: string[] = []
+        for (const chunk of splitHtml(fields.content)) {
+            const part = await translate(chunk, { tagHandling: 'html' })
+            assertSameStructure(chunk, part)
+            parts.push(part)
+        }
+        return { title, content: parts.join('\n'), excerpt }
+    } catch (e) {
+        throw toFriendlyError(e)
+    }
 }
 
-/**
- * Given HTML content and a title in any source language,
- * returns all 4 translations for es, en, fr, pt.
- */
+/** Devuelve el artículo en los 4 idiomas; el de origen queda tal cual (no gasta cupo). */
 export async function translateArticleToAllLanguages(
-    title: string,
-    content: string,
-    excerpt: string,
-    sourceLang?: string
-): Promise<Record<TranslationLanguage, { title: string; content: string; excerpt: string }>> {
-    const targets: TranslationLanguage[] = ['es', 'en', 'fr', 'pt']
-
-    const source = sourceLang ?? 'es'
-    const results = await Promise.all(
-        targets.map(async (lang) => {
-            // El idioma de origen no se traduce: se devuelve tal cual.
-            if (sourceLang && lang === sourceLang) return { lang, title, content, excerpt }
-            const t = await translateArticleTo(lang, { title, content, excerpt }, source)
-            return { lang, ...t }
-        })
-    )
-
-    return results.reduce((acc, { lang, title, content, excerpt }) => {
-        acc[lang] = { title, content, excerpt }
-        return acc
-    }, {} as Record<TranslationLanguage, { title: string; content: string; excerpt: string }>)
+    fields: ArticleFields,
+    sourceLang: TranslationLanguage,
+): Promise<Record<TranslationLanguage, ArticleFields>> {
+    const version = (lang: TranslationLanguage) =>
+        lang === sourceLang ? Promise.resolve(fields) : translateArticleTo(lang, fields, sourceLang)
+    const [es, en, fr, pt] = await Promise.all([version('es'), version('en'), version('fr'), version('pt')])
+    return { es, en, fr, pt }
 }
