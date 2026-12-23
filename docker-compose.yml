@@ -7,7 +7,7 @@ services:
     container_name: conozca-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-conozca_dev_password_change_me_in_vps}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}
       POSTGRES_HOST_AUTH_METHOD: "trust"
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -35,10 +35,10 @@ services:
         condition: service_healthy
     environment:
       # El microservicio se conecta de forma segura dentro de la red
-      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD:-conozca_dev_password_change_me_in_vps}@postgres:5432/postgres
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}@postgres:5432/postgres
       PGRST_DB_SCHEMA: public
       PGRST_DB_ANON_ROLE: anon
-      PGRST_JWT_SECRET: ${JWT_SECRET:-11ap1NkwjxJxmks3GrYcK4bvn8Pf3F0FpjC3YEhw8+Q=}
+      PGRST_JWT_SECRET: ${JWT_SECRET:?falta JWT_SECRET}
       # PostgREST switches to 'authenticated' role based on valid JWT even if role claim is empty
       PGRST_DB_USE_LEGACY_GUCS: "false"
     networks:
@@ -58,12 +58,12 @@ services:
       GOTRUE_API_HOST: 0.0.0.0
       GOTRUE_API_PORT: 9999
       GOTRUE_DB_DRIVER: postgres
-      GOTRUE_DB_DATABASE_URL: postgres://supabase_admin:${POSTGRES_PASSWORD:-conozca_dev_password_change_me_in_vps}@postgres:5432/postgres?search_path=auth
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_admin:${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}@postgres:5432/postgres?search_path=auth
       GOTRUE_SITE_URL: ${SITE_URL:-http://tu-dominio.com}
       API_EXTERNAL_URL: ${SITE_URL:-http://localhost}
       GOTRUE_API_EXTERNAL_URL: ${SITE_URL:-http://localhost}
       GOTRUE_URI_ALLOW_LIST: "*"
-      GOTRUE_JWT_SECRET: ${JWT_SECRET:-11ap1NkwjxJxmks3GrYcK4bvn8Pf3F0FpjC3YEhw8+Q=}
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:?falta JWT_SECRET}
       GOTRUE_JWT_EXP: 3600
       GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
       
@@ -89,9 +89,9 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-conozca_dev_password_change_me_in_vps}@postgres:5432/postgres
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}@postgres:5432/postgres
       SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-superadmin@conozca.com}
-      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-ChangeMe_StrongPassword_123!}
+      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:?falta SUPERADMIN_PASSWORD}
       SUPERADMIN_FULL_NAME: ${SUPERADMIN_FULL_NAME:-Makisaurio}
       SUPERADMIN_DRY_RUN: ${SUPERADMIN_DRY_RUN:-false}
     networks:
@@ -128,7 +128,7 @@ services:
         # Estos valores se hornean dentro del bundle JS en build time
         # NEXT_PUBLIC_SUPABASE_URL debe ser la URL pública de tu VPS accesible desde el navegador
         NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://204.168.239.69:8080}
-        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIn0.eophVLAd8eEEHjbwqlJ4g3ikGgX-XqOzgSRpeT0nDMw}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:?falta NEXT_PUBLIC_SUPABASE_ANON_KEY}
     container_name: conozca-frontend
     restart: unless-stopped
     depends_on:
@@ -139,7 +139,9 @@ services:
       SUPABASE_INTERNAL_URL: http://gateway:80
       # Para el SSR (server-side) y el cliente
       NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://204.168.239.69:8080}
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIn0.eophVLAd8eEEHjbwqlJ4g3ikGgX-XqOzgSRpeT0nDMw}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:?falta NEXT_PUBLIC_SUPABASE_ANON_KEY}
+      # Solo del lado del servidor: da acceso total a la base
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?falta SUPABASE_SERVICE_ROLE_KEY}
       # Cloudflare R2: imágenes de los artículos (ver .env.example)
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID}
       R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID}

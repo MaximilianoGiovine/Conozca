@@ -9,9 +9,9 @@ set -e
 # ======================================================================================
 
 # Usar el POSTGRES_PASSWORD definido en las variables de entorno, o el fallback.
-ADMIN_PASS="${POSTGRES_PASSWORD:-conozca_dev_password_change_me_in_vps}"
+ADMIN_PASS="${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}"
 
-export PGPASSWORD="${POSTGRES_PASSWORD:-conozca_dev_password_change_me_in_vps}"
+export PGPASSWORD="${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}"
 
 psql -h 127.0.0.1 -v ON_ERROR_STOP=1 --username "${POSTGRES_USER:-postgres}" --dbname "${POSTGRES_DB:-postgres}" <<-EOSQL
 

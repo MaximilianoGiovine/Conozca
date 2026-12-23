@@ -22,7 +22,7 @@ chmod +x 000_init_roles.sh
 ./000_init_roles.sh
 
 # Usamos -h 127.0.0.1 para saltarnos el "Peer authentication" limitante de root
-export PGPASSWORD="${POSTGRES_PASSWORD:-conozca_dev_password_change_me_in_vps}"
+export PGPASSWORD="${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}"
 HOST_ARG="-h 127.0.0.1"
 
 # Ejecutar los esquemas oficiales en orden forzado
